@@ -192,16 +192,16 @@
     </footer>
   </div>
   <noscript>
-    <p>This tracker needs JavaScript to load the Google Sheet.</p>
+    <p>This tracker needs JavaScript to load.</p>
   </noscript>
   <script>
-    const SHEET_ID = "1EPC0_zZqxSOaLFU2AYdLIFswK5CtH7h_APms0nGVZfw";
     const SHEET_NAME = "COMBINED TRACKER";
     const DAY_MS = 24 * 60 * 60 * 1000;
 
     const state = {
       rows: [],
       loadedAt: null,
+      exportedAt: null,
       query: "",
       loading: false,
       openId: null
@@ -290,44 +290,31 @@
       return s === "true" || s === "yes";
     }
 
-    function loadSheet() {
-      const handler = "s4a_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-      return new Promise((resolve, reject) => {
-        let settled = false;
-        const script = document.createElement("script");
-        const timer = setTimeout(() => finish(() => reject(new Error(
-          "COMBINED TRACKER did not respond. The sheet has to be shared so anyone with the link can view it."
-        ))), 20000);
-
-        function finish(fn) {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          script.remove();
-          try { delete window[handler]; } catch (e) { window[handler] = undefined; }
-          fn();
-        }
-
-        window[handler] = (response) => finish(() => {
-          if (!response || response.status !== "ok" || !response.table) {
-            const reason = response && response.errors && response.errors[0]
-              ? (response.errors[0].detailed_message || response.errors[0].message || response.errors[0].reason)
-              : "The sheet returned an error.";
-            reject(new Error(reason));
-            return;
-          }
-          resolve(response.table);
+    async function loadSheet() {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      try {
+        const response = await fetch("data/combined-tracker.json", {
+          cache: "no-store",
+          signal: controller.signal
         });
-
-        script.onerror = () => finish(() => reject(new Error(
-          "The tracker sheet could not be loaded. Check that anyone with the link can view it."
-        )));
-        script.src = "https://docs.google.com/spreadsheets/d/" + SHEET_ID
-          + "/gviz/tq?tqx=" + encodeURIComponent("out:json;responseHandler:" + handler)
-          + "&sheet=" + encodeURIComponent(SHEET_NAME)
-          + "&headers=1";
-        document.head.appendChild(script);
-      });
+        if (!response.ok) {
+          throw new Error("The published tracker file did not load (" + response.status + ").");
+        }
+        const payload = await response.json();
+        if (!payload || payload.sheet !== SHEET_NAME || !payload.table) {
+          throw new Error("The published tracker file was not COMBINED TRACKER.");
+        }
+        state.exportedAt = payload.exportedAt || null;
+        return payload.table;
+      } catch (error) {
+        if (error && error.name === "AbortError") {
+          throw new Error("The published tracker file took too long to load.");
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     function parseTable(table) {
@@ -438,8 +425,9 @@
       const oldEmpty = state.query ? "No past projects match that search." : "No past projects.";
       stageEl.innerHTML = sectionHTML("Warner Records release grid", mainRows, mainEmpty)
         + sectionHTML("Old", oldRows, oldEmpty);
+      const exported = exportStamp();
       stampEl.textContent = state.loadedAt
-        ? "Loaded " + fmtTime(state.loadedAt) + " · reloads once a day"
+        ? "Loaded " + fmtTime(state.loadedAt) + exported + " · reloads once a day"
         : "Waiting for the sheet.";
       document.body.dataset.ready = "1";
     }
@@ -451,6 +439,13 @@
       const retry = document.getElementById("retry");
       if (retry) retry.addEventListener("click", () => refresh());
       stampEl.textContent = "The sheet did not load.";
+    }
+
+    function exportStamp() {
+      if (!state.exportedAt) return "";
+      const when = new Date(state.exportedAt);
+      if (Number.isNaN(when.getTime())) return "";
+      return " · sheet export " + fmtTime(when);
     }
 
     function armDailyReload() {
