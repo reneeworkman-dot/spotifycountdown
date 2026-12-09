@@ -325,11 +325,15 @@
       const releaseDateI = index("Release Date");
       const totalI = index("Total");
       const gridI = index("On Release Grid");
-      const weekI = [];
-      for (let n = 1; n <= 15; n++) {
-        const i = index("Week " + n);
-        if (i < 0) throw new Error("The sheet loaded, but Week " + n + " was not in it.");
-        weekI.push(i);
+      const weekCols = labels
+        .map((label, i) => {
+          const m = label.match(/^Week\s+(\d+)$/i);
+          return m ? { num: Number(m[1]), index: i } : null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.num - b.num);
+      if (!weekCols.length) {
+        throw new Error("The sheet loaded, but no Week columns were in it.");
       }
       if (artistI < 0 || releaseI < 0 || releaseDateI < 0 || totalI < 0 || gridI < 0) {
         throw new Error("The sheet loaded, but Artist Name, Release Name, Release Date, Total, and On Release Grid were not in it.");
@@ -347,7 +351,7 @@
           release,
           releaseDate,
           total,
-          weeks: weekI.map((i) => parseNumber(cells[i])),
+          weeks: weekCols.map((w) => ({ num: w.num, value: parseNumber(cells[w.index]) })),
           onGrid: parseFlag(cells[gridI]),
           upcoming: Boolean(releaseDate && releaseDate >= today),
           past: Boolean(releaseDate && releaseDate < today)
@@ -379,10 +383,21 @@
     }
 
     function weeksHTML(row) {
+      let lastFilled = -1;
+      for (let i = row.weeks.length - 1; i >= 0; i--) {
+        if (row.weeks[i].value != null) {
+          lastFilled = i;
+          break;
+        }
+      }
+      if (lastFilled < 0) {
+        return '<tr class="detail"><td colspan="4"><div id="weeks-' + esc(row.id) + '"><p>No weekly presave data yet.</p></div></td></tr>';
+      }
       let running = 0;
       let filled = 0;
-      const cells = row.weeks.map((value, i) => {
-        const label = "<span>Week " + (i + 1) + "</span>";
+      const visibleWeeks = row.weeks.slice(0, lastFilled + 1);
+      const cells = visibleWeeks.map(({ num, value }) => {
+        const label = "<span>Week " + num + "</span>";
         if (value == null) return '<div class="week">' + label + "</div>";
         filled += 1;
         running += value;
@@ -390,11 +405,12 @@
           + '<strong class="added">' + esc(fmtAdded(value)) + "</strong>"
           + '<strong class="running"><em>Running</em> ' + esc(fmtNum(running)) + "</strong></div>";
       }).join("");
+      const maxWeek = row.weeks[row.weeks.length - 1].num;
       let note = "";
       if (filled && row.total != null && Math.round(running) !== Math.round(row.total)) {
         note = '<p class="week-note">These weeks add up to ' + esc(fmtNum(running))
           + ". The sheet Total is " + esc(fmtNum(row.total))
-          + ", which includes presaves that are not in Week 1 through Week 15.</p>";
+          + ", which includes presaves that are not in Week 1 through Week " + esc(maxWeek) + ".</p>";
       }
       return '<tr class="detail"><td colspan="4"><div id="weeks-' + esc(row.id) + '"><p>Added that week, then the running total</p><div class="week-grid">' + cells + "</div>" + note + "</div></td></tr>";
     }
